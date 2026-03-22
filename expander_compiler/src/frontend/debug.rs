@@ -145,6 +145,18 @@ impl<C: Config, H: HintCaller<CircuitField<C>>> BasicAPI<C> for DebugBuilder<C, 
         let x = self.convert_to_value(x);
         assert!(x.is_zero() || x == CircuitField::<C>::one());
     }
+    fn linear_combination(
+        &mut self,
+        terms: &[(CircuitField<C>, Variable)],
+        constant_term: CircuitField<C>,
+    ) -> Variable {
+        let mut result = constant_term;
+        for (coef, var) in terms {
+            let val = self.convert_to_value(var);
+            result = result + *coef * val;
+        }
+        self.return_as_variable(result)
+    }
     fn get_random_value(&mut self) -> Variable {
         let v = CircuitField::<C>::random_unsafe(&mut rand::thread_rng());
         self.return_as_variable(v)

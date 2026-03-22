@@ -1,5 +1,6 @@
 use std::{fmt, hash::Hash};
 
+use rayon::prelude::*;
 use serdes::ExpSerde;
 
 use crate::{field::FieldArith, hints, utils::error::Error};
@@ -251,10 +252,10 @@ impl InputUsize for NormalInputUsize {
 }
 
 pub trait InputType:
-    std::fmt::Debug + Default + Clone + Hash + PartialEq + Eq + PartialOrd + Ord
+    std::fmt::Debug + Default + Clone + Hash + PartialEq + Eq + PartialOrd + Ord + Send + Sync
 {
-    type Input: Input;
-    type InputUsize: InputUsize;
+    type Input: Input + Send + Sync;
+    type InputUsize: InputUsize + Send + Sync;
     const CROSS_LAYER_RELAY: bool;
 }
 
@@ -916,13 +917,13 @@ impl<C: Config, I: InputType> Circuit<C, I> {
     }
 
     pub fn sort_everything(&mut self) {
-        for seg in self.segments.iter_mut() {
+        self.segments.par_iter_mut().for_each(|seg| {
             seg.gate_muls.sort();
             seg.gate_adds.sort();
             seg.gate_consts.sort();
             seg.gate_customs.sort();
             seg.child_segs.sort();
-        }
+        });
     }
 }
 

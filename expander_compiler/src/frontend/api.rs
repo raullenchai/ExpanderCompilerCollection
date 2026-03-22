@@ -77,6 +77,14 @@ pub trait BasicAPI<C: Config> {
         let diff = self.sub(x, y);
         self.assert_is_non_zero(diff);
     }
+    /// Compute a weighted sum: c1*x1 + c2*x2 + ... + cn*xn + constant_term
+    /// Emits a single multi-term LinComb instruction instead of n separate mul+add gates.
+    fn linear_combination(
+        &mut self,
+        terms: &[(CircuitField<C>, Variable)],
+        constant_term: CircuitField<C>,
+    ) -> Variable;
+
     fn get_random_value(&mut self) -> Variable;
     fn new_hint(
         &mut self,

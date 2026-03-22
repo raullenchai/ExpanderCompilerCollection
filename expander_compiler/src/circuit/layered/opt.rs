@@ -4,6 +4,7 @@ use std::{
 };
 
 use rand::{RngCore, SeedableRng};
+use rayon::prelude::*;
 
 use crate::{
     frontend::CircuitField,
@@ -162,8 +163,12 @@ impl<C: Config, I: InputType> GateOpt<C, I> for GateCustom<C, I> {
     }
 }
 
-fn dedup_gates<C: Config, I: InputType, G: GateOpt<C, I>>(gates: &mut Vec<G>, trim_zero: bool) {
-    gates.sort();
+fn dedup_gates<C: Config, I: InputType, G: GateOpt<C, I> + Send>(gates: &mut Vec<G>, trim_zero: bool) {
+    if gates.len() > 10_000 {
+        gates.par_sort();
+    } else {
+        gates.sort();
+    }
     let mut lst = 0;
     for i in 1..gates.len() {
         if gates[lst].can_merge_with(&gates[i]) {
@@ -397,9 +402,9 @@ impl<C: Config, I: InputType> Segment<C, I> {
 
 impl<C: Config, I: InputType> Circuit<C, I> {
     pub fn dedup_gates(&mut self) {
-        for segment in self.segments.iter_mut() {
+        self.segments.par_iter_mut().for_each(|segment| {
             segment.dedup_gates();
-        }
+        });
     }
 
     fn expand_gates<T: GateOpt<C, I>, F: Fn(usize) -> bool, G: Fn(&Segment<C, I>) -> &Vec<T>>(
@@ -597,29 +602,37 @@ impl<C: Config, I: InputType> Circuit<C, I> {
             .collect();
         let all_gates: Vec<HashSet<UniGate<C, I>>> = self
             .segments
-            .iter()
+            .par_iter()
             .map(|segment| segment.all_gates())
             .collect();
-        let mut edges = Vec::new();
-        //println!("segments: {}", self.segments.len());
-        for (i, i_gates) in all_gates.iter().enumerate() {
-            for (j, j_gates) in sampled_gates.iter().enumerate().take(i) {
-                let mut common_count = 0;
-                for gate in j_gates.iter() {
-                    if i_gates.contains(gate) {
-                        common_count += 1;
+        // Parallelize the O(n²) segment pair comparison
+        let num_seg = all_gates.len();
+        let edges: Vec<(isize, usize, usize)> = (1..num_seg)
+            .into_par_iter()
+            .flat_map(|i| {
+                let mut local_edges = Vec::new();
+                let i_gates = &all_gates[i];
+                for j in 0..i {
+                    let j_gates = &sampled_gates[j];
+                    let mut common_count = 0;
+                    for gate in j_gates.iter() {
+                        if i_gates.contains(gate) {
+                            common_count += 1;
+                        }
+                    }
+                    let num_samples = j_gates.len();
+                    if num_samples >= COMMON_THRESHOLD_VALUE
+                        && common_count * 100 >= num_samples * COMMON_THRESHOLD_PERCENT
+                    {
+                        let expected_common_count =
+                            self.segments[j].num_all_gates() * common_count / num_samples;
+                        local_edges.push((-(expected_common_count as isize), i, j));
                     }
                 }
-                let num_samples = j_gates.len();
-                if num_samples >= COMMON_THRESHOLD_VALUE
-                    && common_count * 100 >= num_samples * COMMON_THRESHOLD_PERCENT
-                {
-                    let expected_common_count =
-                        self.segments[j].num_all_gates() * common_count / num_samples;
-                    edges.push((-(expected_common_count as isize), i, j));
-                }
-            }
-        }
+                local_edges
+            })
+            .collect();
+        let mut edges = edges;
         edges.sort();
         let mut uf = UnionFind::new(self.segments.len());
         let mut group_gates = all_gates;

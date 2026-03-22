@@ -241,6 +241,28 @@ impl<C: Config> BasicAPI<C> for Builder<C> {
             if let Some(yv) = yc {
                 return self.constant(xv * yv);
             }
+            // const × var → LinComb (linear gate, not Mul gate)
+            let y = self.convert_to_variable(y);
+            self.instructions.push(SourceInstruction::LinComb(LinComb {
+                terms: vec![LinCombTerm {
+                    var: y.id,
+                    coef: xv,
+                }],
+                constant: CircuitField::<C>::zero(),
+            }));
+            return self.new_var();
+        }
+        if let Some(yv) = yc {
+            // var × const → LinComb (linear gate, not Mul gate)
+            let x = self.convert_to_variable(x);
+            self.instructions.push(SourceInstruction::LinComb(LinComb {
+                terms: vec![LinCombTerm {
+                    var: x.id,
+                    coef: yv,
+                }],
+                constant: CircuitField::<C>::zero(),
+            }));
+            return self.new_var();
         }
         let x = self.convert_to_variable(x);
         let y = self.convert_to_variable(y);
@@ -422,6 +444,31 @@ impl<C: Config> BasicAPI<C> for Builder<C> {
             typ: source::ConstraintType::Bool,
             var: x.id,
         });
+    }
+
+    fn linear_combination(
+        &mut self,
+        terms: &[(CircuitField<C>, Variable)],
+        constant_term: CircuitField<C>,
+    ) -> Variable {
+        if terms.is_empty() {
+            return self.constant(constant_term);
+        }
+        let lc_terms: Vec<LinCombTerm<C>> = terms
+            .iter()
+            .map(|(coef, var)| {
+                ensure_variable_valid(*var);
+                LinCombTerm {
+                    var: var.id,
+                    coef: *coef,
+                }
+            })
+            .collect();
+        self.instructions.push(SourceInstruction::LinComb(LinComb {
+            terms: lc_terms,
+            constant: constant_term,
+        }));
+        self.new_var()
     }
 
     fn get_random_value(&mut self) -> Variable {
@@ -665,6 +712,14 @@ impl<C: Config> BasicAPI<C> for RootBuilder<C> {
 
     fn assert_is_bool(&mut self, x: impl ToVariableOrValue<CircuitField<C>>) {
         self.last_builder().assert_is_bool(x)
+    }
+
+    fn linear_combination(
+        &mut self,
+        terms: &[(CircuitField<C>, Variable)],
+        constant_term: CircuitField<C>,
+    ) -> Variable {
+        self.last_builder().linear_combination(terms, constant_term)
     }
 
     fn get_random_value(&mut self) -> Variable {
